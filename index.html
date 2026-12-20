@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Geräte-Scanner</title>
+<meta name="claude:search" content="Handy-Werkzeug zum Erfassen von Geräten per Data-Matrix- oder QR-Code und Zuordnen zu Räumen. Man wählt einen Raum, fotografiert den Code am Gerät, und die Gerätenummer landet in der Raumliste. Am Ende zeigt eine Übersicht alle Räume mit ihren Geräten, als CSV exportierbar. Ähnlich einem Inventar- oder Ableseprotokoll.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Archivo:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--grey:light-dark(#6b6b6b,#a0a0a0);--line:light-dark(#e3e3e3,#2a2a2a);--soft:light-dark(#f4f4f4,#1a1a1a);--red:#e4002b}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+main{max-width:720px;margin:0 auto;padding:16px 16px 120px;border-top:8px solid var(--ink)}
+h1{font:800 32px/1.05 Archivo,system-ui,sans-serif;font-stretch:112%;margin:12px 0 4px}
+h2{font:800 22px/1.1 Archivo,system-ui,sans-serif;font-stretch:112%;margin:32px 0 8px;padding-top:10px;border-top:3px solid var(--ink)}
+p.sub{margin:0 0 16px;color:var(--grey)}
+button,input{font:inherit;font-size:16px}
+button{min-height:44px;padding:0 16px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);font-weight:600;border-radius:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button.main{background:var(--red);border-color:var(--red);color:#fff}
+button.small{min-height:36px;padding:0 10px;font-size:14px;border-width:1px}
+input{min-height:44px;padding:0 12px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);border-radius:0;width:100%}
+.room{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;align-items:end;padding:16px 0}
+.room .big{font:800 72px/0.9 Archivo,system-ui,sans-serif;font-stretch:112%;color:var(--red);min-width:1ch}
+.room .lbl{color:var(--grey);font-size:14px}
+.room .cnt{font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.chips button{min-height:40px;font-size:15px}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.row{display:flex;gap:8px;margin:8px 0}
+.row input{flex:1}
+.scan{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:16px 0}
+.scan .main{min-height:72px;font-size:20px}
+#live{display:none;margin:8px 0;position:relative;background:#000}
+#live video{width:100%;display:block;max-height:60vh;object-fit:cover}
+#live .frame{position:absolute;inset:20% 20%;border:3px solid var(--red)}
+#live .frame.hit{border-color:#2ecc71;border-width:6px}
+#live .ctl{position:absolute;right:8px;bottom:8px;display:flex;gap:8px}
+#live .ctl button{background:#fff;color:#111;border-color:#fff}
+#live .ctl button[aria-pressed=true]{background:#ffd400;border-color:#ffd400}
+#msg{min-height:24px;margin:8px 0;font-weight:600}
+#msg.ok{color:light-dark(#0a7a2f,#4ccc77)}#msg.err{color:var(--red)}
+.ask{border:2px solid var(--red);padding:12px;margin:8px 0;display:none}
+.ask .row{flex-wrap:wrap}
+.grp{margin:0 0 20px}
+.grp h3{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:16px 0 4px;font:800 20px/1.1 Archivo,system-ui,sans-serif;font-stretch:112%}
+.grp h3 span{font:600 15px Archivo,system-ui,sans-serif;color:var(--grey)}
+ol{margin:0;padding:0;list-style:none;counter-reset:n}
+li{counter-increment:n;display:grid;grid-template-columns:2.2em minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+li::before{content:counter(n);color:var(--grey);font-weight:600;text-align:right}
+li code{font:600 16px/1.3 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+li small{display:block;color:var(--grey);font-size:13px}
+.tot{font-size:18px;margin:8px 0}
+.tot b{color:var(--red);font-size:28px}
+.empty{color:var(--grey)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.note{color:var(--grey);font-size:13px;margin-top:24px}
+#save{font-size:13px;color:var(--grey)}
+@media(prefers-reduced-motion:no-preference){#msg{transition:color .2s}}
+</style>
+</head>
+<body>
+<main>
+<h1>Geräte-Scanner</h1>
+<p class="sub">Raum wählen, Code am Gerät fotografieren – die Gerätenummer wird dem Raum zugeordnet.</p>
+
+<div class="room">
+  <div class="big" id="curBig">–</div>
+  <div><div class="lbl">Aktueller Raum</div><div class="cnt" id="curCnt">Noch kein Raum gewählt</div></div>
+</div>
+
+<div class="row">
+  <input id="roomIn" placeholder="Raum, z. B. 103" autocomplete="off" inputmode="text" aria-label="Neuer Raum">
+  <button id="roomAdd">Raum wählen</button>
+</div>
+<div class="chips" id="chips"></div>
+
+<div class="scan">
+  <button id="btnLive" hidden>Kamera starten</button>
+  <button class="main" id="btnPhoto">Code fotografieren</button>
+  <input type="file" id="file" accept="image/*" capture="environment" hidden>
+</div>
+<div id="live"><video id="vid" playsinline muted></video><div class="frame" id="frame"></div><div class="ctl"><button id="torch" hidden>Licht</button><button id="liveStop">Kamera aus</button></div></div>
+<div id="msg" role="status"></div>
+<div class="ask" id="ask"><div id="askTxt"></div><div class="row"><button class="main" id="askMove">Verschieben</button><button id="askNo">Abbrechen</button></div></div>
+
+<div class="row">
+  <input id="manIn" placeholder="Nummer eintippen oder Text einfügen" autocomplete="off" aria-label="Gerätenummer von Hand">
+  <button id="manAdd">Hinzufügen</button>
+</div>
+
+<h2>Übersicht</h2>
+<div class="tot" id="tot"></div>
+<div class="bar">
+  <button id="btnCsv">CSV speichern</button>
+  <button id="btnCopy">Liste kopieren</button>
+  <button id="btnClear">Alles löschen</button>
+</div>
+<div class="ask" id="askClr"><div>Wirklich alle Räume und Geräte löschen?</div><div class="row"><button class="main" id="clrYes">Ja, alles löschen</button><button id="clrNo">Abbrechen</button></div></div>
+<div id="list"></div>
+<div id="save"></div>
+<p class="note">Erkannt wird die erste Zeile des Codes als Gerätenummer (z. B. 8DWZ0331259849). Mit „Kamera starten“ einfach das Handy vor den Code halten – Piepton und grüner Rahmen heißen erfasst. Daten bleiben auf diesem Handy gespeichert; zur Sicherheit zwischendurch „CSV speichern“. Klappt es nicht: näher ran, Licht einschalten, Spiegelung vermeiden oder die Nummer von Hand eintragen.</p>
+</main>
+
+<script type="application/json" id="data">{"rooms":[],"cur":null,"ts":0}</script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" defer></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const SRC = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+const LS = 'geraete-scanner-v1';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let S;
+try { S = JSON.parse($('data').textContent); } catch { S = {rooms:[],cur:null,ts:0}; }
+try { const l = JSON.parse(localStorage.getItem(LS)); if (l && l.ts > S.ts) S = l; } catch {}
+let art = null, pubTimer = null, lastAdd = null, pending = null, picking = false;
+
+const room = n => S.rooms.find(r => r.name === n);
+const findDev = nr => { for (const r of S.rooms) { const d = r.devices.find(x => x.nr === nr); if (d) return {r, d}; } return null; };
+const total = () => S.rooms.reduce((a, r) => a + r.devices.length, 0);
+const now = () => { const d = new Date(); const p = n => String(n).padStart(2,'0'); return `${p(d.getDate())}.${p(d.getMonth()+1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+
+function save() {
+  S.ts = Date.now();
+  try { localStorage.setItem(LS, JSON.stringify(S)); } catch {}
+  $('save').textContent = art ? 'Wird gespeichert …' : 'Auf diesem Gerät gespeichert.';
+  if (art) { clearTimeout(pubTimer); pubTimer = setTimeout(publish, 20000); }
+}
+async function publish() {
+  if (picking || $('live').style.display === 'block' || $('ask').style.display === 'block') { pubTimer = setTimeout(publish, 10000); return; }
+  const json = JSON.stringify(S).replace(/</g, '\\u003c');
+  const html = SRC.replace(/(<script type="application\/json" id="data">)[\s\S]*?(<\/script>)/, (m, a, b) => a + json + b);
+  try { await art.publish(html); $('save').textContent = 'Gespeichert.'; }
+  catch (e) { $('save').textContent = 'Nur auf diesem Gerät gespeichert (' + (e && e.code || 'Fehler') + ').'; }
+}
+
+function msg(t, cls) { const m = $('msg'); m.textContent = t; m.className = cls || ''; }
+
+function setRoom(name) {
+  name = String(name || '').trim();
+  if (!name) return;
+  if (!room(name)) S.rooms.push({name, devices: []});
+  S.cur = name; save(); render();
+}
+
+function parseNr(text) {
+  const line = String(text || '').split(/[\r\n]+/).map(s => s.trim()).find(Boolean) || '';
+  const nr = line.replace(/\s+/g, '');
+  const m = nr.includes(';') && nr.match(/^[0-9][A-Z]{3}[0-9]{10}/);
+  return m ? m[0] : nr;
+}
+
+function addDevice(raw, force) {
+  const nr = parseNr(raw);
+  if (!nr) { msg('Keine Nummer erkannt.', 'err'); return; }
+  if (!S.cur) { msg('Bitte zuerst einen Raum wählen.', 'err'); $('roomIn').focus(); return; }
+  const f = findDev(nr);
+  if (f && f.r.name === S.cur) { msg(`${nr} ist schon in Raum ${S.cur}.`, 'err'); buzz([60,60,60]); return; }
+  if (f && !force) {
+    pending = raw;
+    $('askTxt').textContent = `${nr} ist bereits in Raum ${f.r.name} erfasst. In Raum ${S.cur} verschieben?`;
+    $('ask').style.display = 'block'; buzz([60,60,60]); return;
+  }
+  if (f) f.r.devices = f.r.devices.filter(x => x.nr !== nr);
+  room(S.cur).devices.push({nr, raw: String(raw).trim(), t: now()});
+  lastAdd = nr;
+  msg(`${nr} → Raum ${S.cur}`, 'ok'); buzz(120);
+  save(); render();
+}
+function buzz(p) { try { navigator.vibrate && navigator.vibrate(p); } catch {} }
+
+function render() {
+  $('curBig').textContent = S.cur || '–';
+  const r = room(S.cur);
+  $('curCnt').textContent = r ? `${r.devices.length} Gerät${r.devices.length === 1 ? '' : 'e'} erfasst` : 'Noch kein Raum gewählt';
+  $('chips').innerHTML = S.rooms.map((r, i) => `<button data-i="${i}" aria-pressed="${r.name === S.cur}">${esc(r.name)} · ${r.devices.length}</button>`).join('');
+  const n = total();
+  $('tot').innerHTML = `<b>${n}</b> Geräte in <b>${S.rooms.filter(r => r.devices.length).length}</b> Räumen`;
+  const sorted = [...S.rooms].sort((a, b) => a.name.localeCompare(b.name, 'de', {numeric: true}));
+  $('list').innerHTML = sorted.length ? sorted.map(r => `<div class="grp"><h3>Raum ${esc(r.name)} <span>${r.devices.length} Geräte</span></h3>${
+    r.devices.length ? `<ol>${r.devices.map(d => `<li><div><code>${esc(d.nr)}</code><small>${esc(d.t)}</small></div><button class="small" data-del="${esc(r.name)}" data-nr="${esc(d.nr)}">Entfernen</button></li>`).join('')}</ol>`
+    : `<div class="empty">Noch keine Geräte. <button class="small" data-rdel="${esc(r.name)}">Raum entfernen</button></div>`}</div>`).join('')
+    : '<p class="empty">Noch nichts erfasst.</p>';
+}
+
+/* ---------- Decoding ---------- */
+let BD = null;
+async function getBD() {
+  if (BD !== null) return BD;
+  BD = false;
+  try {
+    if ('BarcodeDetector' in window) {
+      const f = await BarcodeDetector.getSupportedFormats();
+      if (f.includes('data_matrix')) BD = new BarcodeDetector({formats: f.filter(x => ['data_matrix','qr_code'].includes(x))});
+    }
+  } catch {}
+  return BD;
+}
+function zxDecode(canvas) {
+  if (!window.ZXing) return null;
+  const Z = window.ZXing;
+  const hints = new Map();
+  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.DATA_MATRIX, Z.BarcodeFormat.QR_CODE]);
+  hints.set(Z.DecodeHintType.TRY_HARDER, true);
+  const rd = new Z.MultiFormatReader(); rd.setHints(hints);
+  for (const Bin of [Z.HybridBinarizer, Z.GlobalHistogramBinarizer]) {
+    try { return rd.decode(new Z.BinaryBitmap(new Bin(new Z.HTMLCanvasElementLuminanceSource(canvas)))).getText(); } catch {}
+  }
+  return null;
+}
+async function decodeCanvas(c) {
+  const bd = await getBD();
+  if (bd) { try { const r = await bd.detect(c); if (r.length) return r[0].rawValue; } catch {} }
+  return zxDecode(c);
+}
+function draw(src, w, h, maxSide, crop, rot) {
+  const sx = w * crop, sy = h * crop, sw = w * (1 - 2 * crop), sh = h * (1 - 2 * crop);
+  const k = Math.min(1, maxSide / Math.max(sw, sh));
+  const c = document.createElement('canvas');
+  const cw = Math.round(sw * k), ch = Math.round(sh * k);
+  if (rot) { c.width = ch; c.height = cw; } else { c.width = cw; c.height = ch; }
+  const x = c.getContext('2d', {willReadFrequently: true});
+  if (rot) { x.translate(ch / 2, cw / 2); x.rotate(rot * Math.PI / 180); x.drawImage(src, sx, sy, sw, sh, -cw / 2, -ch / 2, cw, ch); }
+  else x.drawImage(src, sx, sy, sw, sh, 0, 0, cw, ch);
+  return c;
+}
+async function decodeImage(src, w, h) {
+  const tries = [[1600,0,0],[1000,0,0],[1400,0.2,0],[2400,0,0],[1000,0.3,0],[1400,0,45],[1000,0.2,30],[1000,0.2,-30]];
+  for (const [m, cr, ro] of tries) {
+    const t = await decodeCanvas(draw(src, w, h, m, cr, ro));
+    if (t) return t;
+  }
+  return null;
+}
+
+$('btnPhoto').onclick = () => {
+  if (!S.cur) { msg('Bitte zuerst einen Raum wählen.', 'err'); $('roomIn').focus(); return; }
+  picking = true; $('file').click();
+};
+$('file').onchange = async e => {
+  picking = false;
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  msg('Code wird gelesen …');
+  try {
+    const bmp = await createImageBitmap(f);
+    const t = await decodeImage(bmp, bmp.width, bmp.height);
+    if (t) addDevice(t); else { msg('Kein Code erkannt – bitte näher ran und ohne Spiegelung erneut fotografieren.', 'err'); buzz([60,60,60]); }
+  } catch (err) { msg('Foto konnte nicht gelesen werden.', 'err'); }
+};
+
+$('file').addEventListener('cancel', () => { picking = false; });
+/* Live camera (only where the page may use the camera) */
+let stream = null, liveOn = false, lastLive = '', liveI = 0;
+const LIVE = [[800,0.2],[1000,0.1],[700,0.25],[1600,0],[600,0.3],[1200,0.15],[900,0.2]];
+try {
+  const pol = document.permissionsPolicy || document.featurePolicy;
+  if (navigator.mediaDevices?.getUserMedia && (!pol || pol.allowsFeature('camera'))) { $('btnLive').hidden = false; $('btnLive').classList.add('main'); $('btnPhoto').classList.remove('main'); }
+} catch {}
+$('btnLive').onclick = async () => {
+  if (!S.cur) { msg('Bitte zuerst einen Raum wählen.', 'err'); return; }
+  try { actx = actx || new AudioContext(); actx.resume(); } catch {}
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment', width: {ideal: 1920}}});
+    const v = $('vid'); v.srcObject = stream; await v.play();
+    $('live').style.display = 'block'; $('btnLive').hidden = true; liveOn = true; lastLive = ''; loop();
+    $('live').scrollIntoView({block: 'start', behavior: 'smooth'});
+    const tr = stream.getVideoTracks()[0], cap = tr.getCapabilities ? tr.getCapabilities() : {};
+    $('torch').hidden = !cap.torch; $('torch').setAttribute('aria-pressed', 'false');
+  } catch (e) { msg('Kamera nicht verfügbar (' + (e && e.name || 'Fehler') + ') – bitte Kamera-Zugriff erlauben oder „Code fotografieren“ nutzen.', 'err'); }
+};
+function stopLive() { liveOn = false; stream && stream.getTracks().forEach(t => t.stop()); stream = null; $('live').style.display = 'none'; $('btnLive').hidden = false; }
+$('torch').onclick = async () => {
+  const on = $('torch').getAttribute('aria-pressed') !== 'true';
+  try { await stream.getVideoTracks()[0].applyConstraints({advanced: [{torch: on}]}); $('torch').setAttribute('aria-pressed', String(on)); } catch {}
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden && liveOn) stopLive(); });
+let actx = null;
+function beep() { try { actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 1400; g.gain.value = 0.15; o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.12); } catch {} }
+$('liveStop').onclick = stopLive;
+async function loop() {
+  if (!liveOn) return;
+  const v = $('vid');
+  if (v.videoWidth) {
+    const [m, cr] = LIVE[liveI++ % LIVE.length];
+    const c = draw(v, v.videoWidth, v.videoHeight, m, cr, 0);
+    const t = await decodeCanvas(c);
+    if (t && parseNr(t) !== lastLive && $('ask').style.display !== 'block') {
+      lastLive = parseNr(t); addDevice(t); beep();
+      $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 900);
+      setTimeout(loop, 1200); return;
+    }
+  }
+  setTimeout(loop, 120);
+}
+
+/* ---------- Events ---------- */
+$('roomAdd').onclick = () => { setRoom($('roomIn').value); $('roomIn').value = ''; };
+$('roomIn').onkeydown = e => { if (e.key === 'Enter') $('roomAdd').click(); };
+$('chips').onclick = e => { const b = e.target.closest('button[data-i]'); if (b) setRoom(S.rooms[+b.dataset.i].name); };
+$('manAdd').onclick = () => { const v = $('manIn').value; if (v.trim()) { addDevice(v); $('manIn').value = ''; } };
+$('manIn').onpaste = e => { const t = e.clipboardData?.getData('text'); if (t && /[\r\n]/.test(t.trim())) { e.preventDefault(); $('manIn').value = parseNr(t); } };
+$('manIn').onkeydown = e => { if (e.key === 'Enter') $('manAdd').click(); };
+$('askMove').onclick = () => { $('ask').style.display = 'none'; const p = pending; pending = null; addDevice(p, true); };
+$('askNo').onclick = () => { $('ask').style.display = 'none'; pending = null; msg(''); };
+$('list').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.del) { const r = room(b.dataset.del); r.devices = r.devices.filter(d => d.nr !== b.dataset.nr); msg(`${b.dataset.nr} entfernt.`); }
+  else if (b.dataset.rdel) { S.rooms = S.rooms.filter(r => r.name !== b.dataset.rdel); if (S.cur === b.dataset.rdel) S.cur = null; }
+  else return;
+  save(); render();
+};
+$('btnClear').onclick = () => { $('askClr').style.display = 'block'; };
+$('clrNo').onclick = () => { $('askClr').style.display = 'none'; };
+$('clrYes').onclick = () => { $('askClr').style.display = 'none'; S.rooms = []; S.cur = null; save(); render(); msg('Alles gelöscht.'); };
+
+const sortedRooms = () => [...S.rooms].sort((a, b) => a.name.localeCompare(b.name, 'de', {numeric: true}));
+function csv() {
+  const q = s => '"' + String(s).replace(/"/g, '""') + '"';
+  const rows = [['Raum','Nr','Gerätenummer','Erfasst','Rohdaten']];
+  for (const r of sortedRooms()) r.devices.forEach((d, i) => rows.push([r.name, i + 1, d.nr, d.t, d.raw.replace(/[\r\n]+/g, ' | ')]));
+  return '\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n');
+}
+function plain() {
+  return sortedRooms().map(r => `Raum ${r.name} (${r.devices.length} Geräte)\n` + r.devices.map((d, i) => `  ${i + 1}. ${d.nr}`).join('\n')).join('\n\n');
+}
+$('btnCsv').onclick = async () => {
+  const dl = await window.claude?.use?.('downloads');
+  const d = new Date(), name = `Geraete_Raeume_${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}.csv`;
+  if (dl) { try { await dl.save({filename: name, data: csv()}); msg('CSV gespeichert.', 'ok'); return; } catch {} }
+  try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv()], {type: 'text/csv'})); a.download = name; a.click(); msg('CSV-Download gestartet.', 'ok'); }
+  catch { msg('Download nicht möglich – bitte „Liste kopieren“ nutzen.', 'err'); }
+};
+$('btnCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(plain()); msg('Liste kopiert.', 'ok'); } catch { msg('Kopieren nicht möglich.', 'err'); }
+};
+
+window.addEventListener('claude:export', e => e.detail.setRows('#list', sortedRooms().flatMap(r => r.devices.map((d, i) => ({Raum: r.name, Nr: String(i + 1), Gerätenummer: d.nr, Erfasst: d.t})))));
+
+render();
+$('save').textContent = '';
+try { navigator.storage?.persist?.(); } catch {}
+(async () => { try { art = await window.claude?.use?.('artifact'); } catch {} })();
+}
+</script>
+</body>
+</html>
